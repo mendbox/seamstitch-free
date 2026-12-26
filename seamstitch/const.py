@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+NAME = "SeamStitch Pro"
+FREE_NAME = "SeamStitch"
+STORE_URL = "https://superhivemarket.com/products/seamstitch"  # check the slug when the product is listed
+# the offer in the popup of the free edition. Create the coupon on Superhive before a release
+COUPON = ""  # empty hides the offer
+OFFER_ENDS = (2027, 2, 1)  # the offer hides itself from this day on
+OFFER_LAST_DAY = "January 31, 2027"
+UPSELL = False  # False in the build for stores that do not allow advertising inside an upload
+ATTR = "seamstitch_"
+ORDER = "_o"  # after the edge attribute: the vertex numbers that give each seam its direction
+# (id, label, paid). The order is stored in .blend files: append only.
+TYPES = (("STRAIGHT", "Straight", False), ("ZIGZAG", "Zigzag", False), ("DOUBLE", "Double Row", True),
+         ("CROSS", "Cross", True), ("WHIP", "Whipstitch", True), ("BLANKET", "Blanket", True))
+CONTINUOUS = {"ZIGZAG", "BLANKET"}  # stretched to the real spacing so that neighbours touch

@@ -1,0 +1,11 @@
+schema_version = "1.0.0"
+id = "seamstitch"
+version = "0.1.0"
+name = "Mendbox SeamStitch - Stitches on Selected Edges"
+tagline = "Live 3D stitches along selected edges"
+maintainer = "Mendbox Studio <support@mendboxstudio.com>"
+type = "add-on"
+website = "https://mendboxstudio.com/addons/seamstitch"
+tags = ["Mesh", "Modeling"]
+blender_version_min = "4.5.0"
+license = ["SPDX:GPL-3.0-or-later"]
