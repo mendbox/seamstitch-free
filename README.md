@@ -4,7 +4,7 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
 
 ![Before and after](docs/before_after.jpg)
 
-[Video: how to use SeamStitch](https://youtu.be/_UbeAdvoyrI)
+[Video: how to use SeamStitch](https://youtu.be/CGvorAE5d7M)
 
 ## What it does
 - Stitches along selected edges, any number of sets on one model.
