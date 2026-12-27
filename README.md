@@ -1,4 +1,4 @@
-# SeamStitch - Free 3D Stitches on Edges
+# SeamStitch Lite - Free 3D Stitches on Edges
 
 Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D stitches that follow the model.
 
@@ -20,11 +20,13 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
 2. Blender: **Edit > Preferences > Get Extensions**, arrow menu, **Install from Disk**.
 3. In the 3D viewport press N and open the **SeamStitch** tab.
 
-## SeamStitch Pro
-Six stitch types, all UV seams in one click, PatternFlat seams. In the panel, the blue buttons with a lock are Pro
+Had the free SeamStitch 0.1.0? Remove it first, then install SeamStitch Lite.
+
+## The full SeamStitch
+Six stitch types, all UV seams in one click, PatternFlat seams. In the panel, the blue buttons with a lock are full version
 features. https://mendboxstudio.com/addons/seamstitch
 
-![Free and Pro](docs/free_pro.jpg)
+![Lite and Full](docs/lite_full.jpg)
 
 ## Licence
 GPL-3.0-or-later. Support: support@mendboxstudio.com

@@ -31,9 +31,9 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
         return source_of(context.active_object) is not None
 
     def execute(self, context):
-        if self.input != "SELECTED" and sets.pro is None:
+        if self.input != "SELECTED" and sets.full is None:
             upsell.show("Stitching UV seams")
-            self.report({"INFO"}, "Stitching UV seams is in the paid edition")
+            self.report({"INFO"}, "Stitching UV seams is in the full SeamStitch")
             return {"CANCELLED"}
         obj = context.active_object
         source = source_of(obj)
@@ -53,11 +53,11 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         try:
             if self.input == "PATTERNFLAT":
-                error = sets.pro.patternflat_suggest(context, source)
+                error = sets.full.patternflat_suggest(context, source)
                 if error:
                     self.report({"ERROR"}, error)
                     return {"CANCELLED"}
-            mask = sets.selected_edges(source.data) if self.input == "SELECTED" else sets.pro.seam_edges(source.data)
+            mask = sets.selected_edges(source.data) if self.input == "SELECTED" else sets.full.seam_edges(source.data)
             # a mesh that was never edited has every edge flagged as selected
             untouched = self.input == "SELECTED" and mode == "OBJECT" and mask.all() and len(mask) > 1
             if not mask.any() or untouched:

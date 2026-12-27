@@ -12,7 +12,7 @@ if bpy is not None:
 
     def register():
         if hasattr(bpy.types, "SEAMSTITCH_PT_panel"):
-            raise RuntimeError("SeamStitch and SeamStitch Pro cannot both be enabled. Disable one of them")
+            raise RuntimeError("SeamStitch and SeamStitch Lite cannot both be enabled. Disable one of them")
         for c in classes:
             bpy.utils.register_class(c)
         bpy.types.Object.seamstitch = bpy.props.PointerProperty(type=props.SeamStitchSettings)

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-NAME = "SeamStitch Pro"
-FREE_NAME = "SeamStitch"
+NAME = "SeamStitch"
+FREE_NAME = "SeamStitch Lite"
 STORE_URL = "https://superhivemarket.com/products/seamstitch"  # check the slug when the product is listed
 # the offer in the popup of the free edition. Create the coupon on Superhive before a release
 COUPON = "SSLITE50"  # empty hides the offer

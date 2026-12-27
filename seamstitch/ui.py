@@ -20,13 +20,13 @@ class SEAMSTITCH_PT_panel(bpy.types.Panel):
             return
         col = layout.column(align=True)
         col.operator("seamstitch.add", icon="EDGESEL").input = "SELECTED"
-        if sets.pro:
+        if sets.full:
             col.operator("seamstitch.add", text="Stitch UV Seams", icon="UV_EDGESEL").input = "SEAMS"
             col.operator("seamstitch.add", text="Stitch PatternFlat Seams", icon="MOD_UVPROJECT").input = "PATTERNFLAT"
         stitch_sets = [obj] if obj != source else sets.of_source(source)
         for item in stitch_sets:
             self.draw_set(layout.box(), item)
-        if not sets.pro:
+        if not sets.full:
             upsell.draw_locked(layout, ("Stitch UV Seams", "Stitch PatternFlat Seams",
                                         "Double, Cross, Whip, Blanket"))
 

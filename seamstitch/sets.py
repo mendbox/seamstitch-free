@@ -10,9 +10,9 @@ from bpy.app.handlers import persistent
 from . import const, nodes, order, shapes
 
 try:
-    from . import pro
+    from . import full
 except ImportError:
-    pro = None
+    full = None
 
 
 def paid(kind):
@@ -104,7 +104,7 @@ def rebuild(obj):
         for i, mat in enumerate(unit.data.materials):
             unit.data.materials[i] = mat.copy()
         s.unit = unit
-    make = shapes.lines if not paid(s.kind) else (pro.lines if pro else None)
+    make = shapes.lines if not paid(s.kind) else (full.lines if full else None)
     if make is not None:  # the free edition keeps the mesh of a paid stitch type as it is
         k = units_per_mm()
         length = min(s.length, s.spacing * 0.95)

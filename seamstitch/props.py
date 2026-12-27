@@ -13,7 +13,7 @@ def _changed(self, context):
 def _kind_changed(self, context):
     if not self.ready:
         return
-    if sets.paid(self.kind) and sets.pro is None:  # go back and say why
+    if sets.paid(self.kind) and sets.full is None:  # go back and say why
         name = dict((i, n) for i, n, _ in const.TYPES)[self.kind]
         self.ready = False
         self.kind = self.last_kind
@@ -37,8 +37,8 @@ class SeamStitchSettings(bpy.types.PropertyGroup):
     ready: BoolProperty(default=False)  # false while a new set is filled in, so it is built once
     last_kind: StringProperty(default="STRAIGHT")
     kind: EnumProperty(name="Type", update=_kind_changed,
-                       # every build lists every type: a file made with Pro must open anywhere
-                       items=[(i, n if sets.pro or not paid else n + " (Pro)", "", k)
+                       # every build lists every type: a file made with the full version must open anywhere
+                       items=[(i, n if sets.full or not paid else n + " (Full)", "", k)
                               for k, (i, n, paid) in enumerate(const.TYPES)])
     spacing: _size("Spacing", "Distance between stitches along the seam", 10.0)
     length: _size("Length", "Length of one stitch. Kept below the spacing", 7.5)

@@ -14,7 +14,7 @@ def offer_open(today=None):
 
 
 def popup_lines(feature, today=None):
-    lines = ["%s: in %s, the paid edition." % (feature, const.NAME) if feature else "Get %s." % const.NAME]
+    lines = ["%s: in the full %s." % (feature, const.NAME) if feature else "Get the full %s." % const.NAME]
     if offer_open(today):
         lines.append("50%% off on Superhive through %s." % const.OFFER_LAST_DAY)
         lines.append("Coupon code: %s" % const.COUPON)
@@ -38,7 +38,7 @@ class SEAMSTITCH_OT_copy_coupon(bpy.types.Operator):
 class SEAMSTITCH_OT_locked(bpy.types.Operator):
     bl_idname = "seamstitch.locked"
     bl_label = "Paid Feature"
-    bl_description = "Available in the paid edition"
+    bl_description = "Available in the full version"
     bl_options = {"INTERNAL"}
 
     feature: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
@@ -56,7 +56,7 @@ class SEAMSTITCH_OT_locked(bpy.types.Operator):
         col.separator()
         if offer_open():
             col.operator("seamstitch.copy_coupon", icon="COPYDOWN")
-        col.operator("wm.url_open", text="Get " + const.NAME, icon="URL").url = const.STORE_URL
+        col.operator("wm.url_open", text="Get the full " + const.NAME, icon="URL").url = const.STORE_URL
 
     def execute(self, context):
         self.report({"INFO"}, popup_lines(self.feature)[0])
