@@ -9,7 +9,8 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
 ## What it does
 - Stitches along selected edges, any number of sets on one model.
 - Straight and Zigzag.
-- Spacing, length, width, thread, offset, smoothing and color stay editable.
+- Spacing, length, width, thread, offset, smoothing, height, sink, thread sides, color and roughness stay
+  editable. Your own material works too.
 - The stitches follow a deformed or subdivided model.
 - Make Mesh for export. A saved file renders without the add-on.
 
@@ -23,7 +24,7 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
 Had the free SeamStitch 0.1.0? Remove it first, then install SeamStitch Lite.
 
 ## The full SeamStitch
-Six stitch types, all UV seams in one click, PatternFlat seams. In the panel, the blue buttons with a lock are full version
+10 stitch types, 8 ready styles, all UV seams, sharp edges and open borders in one click, PatternFlat seams. In the panel, the blue buttons with a lock are full version
 features. https://mendboxstudio.com/addons/seamstitch
 
 ![Lite and Full](docs/lite_full.jpg)

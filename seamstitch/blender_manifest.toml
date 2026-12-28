@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "seamstitch_lite"
-version = "0.1.1"
+version = "0.2.0"
 name = "Mendbox SeamStitch Lite - Stitches on Selected Edges"
 tagline = "Live 3D stitches along selected edges"
 maintainer = "Mendbox Studio <support@mendboxstudio.com>"

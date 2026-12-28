@@ -63,7 +63,8 @@ class Tree:
         return n.outputs[0]
 
 
-def build(tree, source, attr, unit, spacing, offset, stretch, smooth):
+def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=None):
+    """stretch: 0, or the spacing the stitch mesh was made for (a continuous type is stretched to the real one)."""
     tree.nodes.clear()
     tree.interface.clear()
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -137,9 +138,12 @@ def build(tree, source, attr, unit, spacing, offset, stretch, smooth):
     rotation = t.out("FunctionNodeAxesToRotation",
                      {0: t.out("GeometryNodeInputTangent"), 1: t.named("ss_u", "FLOAT_VECTOR")},
                      primary_axis="X", secondary_axis="Z")
-    scale_x = t.math("DIVIDE", t.named("ss_p", "FLOAT"), spacing) if stretch else 1.0
+    scale_x = t.math("DIVIDE", t.named("ss_p", "FLOAT"), stretch) if stretch else 1.0
     scale = t.out("ShaderNodeCombineXYZ", {"X": scale_x, "Y": 1.0, "Z": 1.0})
     stitch = t.out("GeometryNodeObjectInfo", {"Object": unit}, "Geometry")
+    if material and unit.data.materials:  # a material of the user. It is not put on the stitch mesh, so that nothing can repaint it
+        stitch = t.out("GeometryNodeReplaceMaterial",
+                       {"Geometry": stitch, "Old": unit.data.materials[0], "New": material})
     placed = t.out("GeometryNodeInstanceOnPoints", {"Points": curve, "Selection": middle, "Instance": stitch,
                                                     "Rotation": rotation, "Scale": scale})
     end = t.node("NodeGroupOutput")

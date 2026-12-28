@@ -23,12 +23,15 @@ class SEAMSTITCH_PT_panel(bpy.types.Panel):
         if sets.full:
             col.operator("seamstitch.add", text="Stitch UV Seams", icon="UV_EDGESEL").input = "SEAMS"
             col.operator("seamstitch.add", text="Stitch PatternFlat Seams", icon="MOD_UVPROJECT").input = "PATTERNFLAT"
+            row = col.row(align=True)
+            row.operator("seamstitch.add", text="Sharp Edges", icon="SHARPCURVE").input = "SHARP"
+            row.operator("seamstitch.add", text="Open Borders", icon="MESH_CIRCLE").input = "BORDERS"
         stitch_sets = [obj] if obj != source else sets.of_source(source)
         for item in stitch_sets:
             self.draw_set(layout.box(), item)
         if not sets.full:
-            upsell.draw_locked(layout, ("Stitch UV Seams", "Stitch PatternFlat Seams",
-                                        "Double, Cross, Whip, Blanket"))
+            upsell.draw_locked(layout, ("Stitch UV Seams", "Stitch PatternFlat Seams", "Sharp Edges, Open Borders",
+                                        "8 more stitch types", "Ready styles"))
 
     def draw_set(self, box, item):
         s = item.seamstitch
@@ -44,18 +47,39 @@ class SEAMSTITCH_PT_panel(bpy.types.Panel):
             box.label(text="Converted: no longer live", icon="INFO")
             return
         box.prop(s, "kind")
+        if not sets.full and s.note:
+            box.label(text=s.note, icon="INFO")
+        if sets.full:
+            box.operator_menu_enum("seamstitch.style", "style", text="Apply Style", icon="PRESET").name = item.name
+        # Lite keeps the stitch mesh of a paid type as it is: what only shapes that mesh cannot work
+        fixed = not sets.full and sets.paid(s.kind)
+        if fixed:
+            box.label(text="This type keeps its shape here", icon="INFO")
         col = box.column(align=True)
         col.prop(s, "spacing")
-        row = col.row()
+        if s.capped:
+            col.label(text="In use: %.2f mm (%d stitches at most)" % (s.capped, const.MAX_STITCHES), icon="ERROR")
+        shape = col.column(align=True)
+        shape.enabled = not fixed
+        row = shape.row()
         row.active = s.kind not in const.CONTINUOUS
         row.prop(s, "length")
-        row = col.row()
+        row = shape.row()
         row.active = s.kind != "STRAIGHT"
         row.prop(s, "width")
-        col.prop(s, "thread")
+        shape.prop(s, "thread")
         col.prop(s, "offset")
         col.prop(s, "smoothing")
-        box.prop(s, "color")
+        col = box.column(align=True)
+        col.enabled = not fixed
+        col.prop(s, "height")
+        col.prop(s, "sink")
+        col.prop(s, "segments")
+        col = box.column(align=True)
+        col.prop(s, "material")
+        if s.material is None:
+            col.prop(s, "color")
+            col.prop(s, "roughness")
         row = box.row(align=True)
         row.operator("seamstitch.update_edges", text="Update Edges", icon="FILE_REFRESH").name = item.name
         row.operator("seamstitch.to_mesh", icon="MESH_DATA").name = item.name

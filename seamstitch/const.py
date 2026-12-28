@@ -11,5 +11,7 @@ ATTR = "seamstitch_"
 ORDER = "_o"  # after the edge attribute: the vertex numbers that give each seam its direction
 # (id, label, paid). The order is stored in .blend files: append only.
 TYPES = (("STRAIGHT", "Straight", False), ("ZIGZAG", "Zigzag", False), ("DOUBLE", "Double Row", True),
-         ("CROSS", "Cross", True), ("WHIP", "Whipstitch", True), ("BLANKET", "Blanket", True))
-CONTINUOUS = {"ZIGZAG", "BLANKET"}  # stretched to the real spacing so that neighbours touch
+         ("CROSS", "Cross", True), ("WHIP", "Whipstitch", True), ("BLANKET", "Blanket", True), ("TRIPLE", "Triple Row", True),
+         ("V", "V Stitch", True), ("HERRINGBONE", "Herringbone", True), ("BOXX", "Box X", True))
+CONTINUOUS = {"ZIGZAG", "BLANKET", "HERRINGBONE"}  # stretched to the real spacing so that neighbours touch
+MAX_STITCHES = 50000  # per set: a tiny Spacing on a large model is raised so that Blender does not freeze

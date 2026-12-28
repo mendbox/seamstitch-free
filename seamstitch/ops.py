@@ -4,6 +4,18 @@ from bpy.props import EnumProperty, StringProperty
 
 from . import sets, upsell
 
+EVERY_EDGE = "Every edge is selected. To stitch them all, press Tab and press the button in Edit Mode"
+
+
+def _untouched(mask):
+    """A mesh that was never edited (a new or imported one) has every edge flagged as selected."""
+    return mask.all() and len(mask) > 1
+
+
+def linked(source):
+    return bool(source.data.library or source.data.override_library or source.library)
+
+
 def source_of(obj):
     if obj is None or obj.type != "MESH":
         return None
@@ -17,13 +29,16 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     input: EnumProperty(items=[("SELECTED", "Selected Edges", ""), ("SEAMS", "UV Seams", ""),
-                               ("PATTERNFLAT", "PatternFlat Seams", "")], options={"SKIP_SAVE"})
+                               ("PATTERNFLAT", "PatternFlat Seams", ""), ("SHARP", "Sharp Edges", ""),
+                               ("BORDERS", "Open Borders", "")], options={"SKIP_SAVE"})
 
     @classmethod
     def description(cls, context, props):
         return {"SELECTED": "Add live stitches along the selected edges of the active mesh",
                 "SEAMS": "Add live stitches along the UV seams of the active mesh",
-                "PATTERNFLAT": "Stitch the pattern seams. If the mesh has none, PatternFlat suggests them first"
+                "PATTERNFLAT": "Stitch the pattern seams. If the mesh has none, PatternFlat suggests them first",
+                "SHARP": "Add live stitches along the edges marked sharp",
+                "BORDERS": "Add live stitches along hems and openings: edges with one face. Set Offset to move them in"
                 }[props.input]
 
     @classmethod
@@ -32,8 +47,10 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
 
     def execute(self, context):
         if self.input != "SELECTED" and sets.full is None:
-            upsell.show("Stitching UV seams")
-            self.report({"INFO"}, "Stitching UV seams is in the full SeamStitch")
+            name = {"SHARP": "Stitching sharp edges", "BORDERS": "Stitching open borders"}.get(self.input,
+                                                                                             "Stitching UV seams")
+            upsell.show(name)
+            self.report({"INFO"}, "%s is in the full SeamStitch" % name)
             return {"CANCELLED"}
         obj = context.active_object
         source = source_of(obj)
@@ -45,7 +62,7 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
                 self.report({"ERROR"}, "The model of these stitches is gone")
                 return {"CANCELLED"}
             context.view_layer.objects.active = source
-        if source.data.library or source.data.override_library or source.library:
+        if linked(source):
             self.report({"ERROR"}, "The mesh is linked from another file. Make it local first")
             return {"CANCELLED"}
         mode, new = context.mode, None
@@ -57,12 +74,19 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
                 if error:
                     self.report({"ERROR"}, error)
                     return {"CANCELLED"}
-            mask = sets.selected_edges(source.data) if self.input == "SELECTED" else sets.full.seam_edges(source.data)
-            # a mesh that was never edited has every edge flagged as selected
-            untouched = self.input == "SELECTED" and mode == "OBJECT" and mask.all() and len(mask) > 1
-            if not mask.any() or untouched:
-                self.report({"ERROR"}, "No edges: select edges in Edit Mode" if self.input == "SELECTED"
-                            else "The mesh has no UV seams")
+            if self.input == "SELECTED":
+                mask = sets.selected_edges(source.data)
+                if mode == "OBJECT" and _untouched(mask):
+                    self.report({"ERROR"}, EVERY_EDGE)
+                    return {"CANCELLED"}
+                empty = "No edges: select edges in Edit Mode"
+            else:
+                find, empty = {"SHARP": ("sharp_edges", "The mesh has no edges marked sharp (Edge menu, Mark Sharp)"),
+                               "BORDERS": ("border_edges", "The mesh has no open borders")}.get(
+                    self.input, ("seam_edges", "The mesh has no UV seams"))
+                mask = getattr(sets.full, find)(source.data)
+            if not mask.any():
+                self.report({"ERROR"}, empty)
                 return {"CANCELLED"}
             doubled = sets.same_edges(source, mask)
             new = sets.add(context, source, mask)
@@ -103,17 +127,30 @@ class SEAMSTITCH_OT_update_edges(SetOperator, bpy.types.Operator):
         if obj is None:
             return {"CANCELLED"}
         s = obj.seamstitch
-        mode = context.mode
+        if sets.lost(s.source):
+            self.report({"ERROR"}, "The model of these stitches is gone")
+            return {"CANCELLED"}
+        if linked(s.source):
+            self.report({"ERROR"}, "The mesh is linked from another file. Make it local first")
+            return {"CANCELLED"}
+        mode, back = context.mode, True
+        editing = s.source.data.is_editmode  # Edit Mode of another object says nothing about this selection
         if mode == "EDIT_MESH":
             bpy.ops.object.mode_set(mode="OBJECT")
         try:
             mask = sets.selected_edges(s.source.data)
-            if not mask.any():
-                self.report({"ERROR"}, "No edges are selected on %s" % s.source.name)
+            if not mask.any() or (not editing and _untouched(mask)):
+                self.report({"ERROR"}, "No edges are selected on %s" % s.source.name if not mask.any() else
+                            "Every edge of %s is selected. To stitch them all, select it, press Tab and press the "
+                            "button in Edit Mode" % s.source.name)
                 return {"CANCELLED"}
+            if sets.sharing(obj):  # a copy gets edges of its own, the other set keeps the old ones
+                s.attr = sets.new_attr()
+                back = False  # an edit-mode undo step would not cover the change of the stitches
             sets.write_edges(s.source, s.attr, mask)
+            sets.rebuild(obj)
         finally:
-            if mode == "EDIT_MESH":
+            if mode == "EDIT_MESH" and back:
                 bpy.ops.object.mode_set(mode="EDIT")
         return {"FINISHED"}
 
@@ -154,4 +191,22 @@ class SEAMSTITCH_OT_to_mesh(SetOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+class SEAMSTITCH_OT_style(SetOperator, bpy.types.Operator):
+    bl_idname = "seamstitch.style"
+    bl_label = "Apply Style"
+    bl_description = "Set type, sizes and color of this set to a ready style"
+    bl_options = {"REGISTER", "UNDO"}
+
+    style: EnumProperty(name="Style", items=[(k, v[0], "") for k, v in sets.full.STYLES.items()] if sets.full
+                        else [("NONE", "None", "")])
+
+    def execute(self, context):
+        obj = self.target(context)
+        if obj is None or not sets.apply_style(obj, self.style):
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 classes = (SEAMSTITCH_OT_add, SEAMSTITCH_OT_update_edges, SEAMSTITCH_OT_remove, SEAMSTITCH_OT_to_mesh)
+if sets.full:
+    classes += (SEAMSTITCH_OT_style,)

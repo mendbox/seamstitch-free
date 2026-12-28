@@ -3,6 +3,7 @@
 edge attribute on the source mesh."""
 import uuid
 
+import bmesh
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
@@ -73,16 +74,63 @@ def selected_edges(mesh):
 def material(name, color):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    paint(mat, color)
+    paint(mat, color=color, roughness=0.6)
     return mat
 
 
-def paint(mat, color):
-    mat.diffuse_color = (*color, 1.0)
-    bsdf = mat.node_tree.nodes.get("Principled BSDF")
-    if bsdf:
-        bsdf.inputs["Base Color"].default_value = (*color, 1.0)
-        bsdf.inputs["Roughness"].default_value = 0.6
+def paint(mat, color=None, roughness=None):
+    """Writes only what is given: whatever else the user changed in the material stays."""
+    # by type: the name of the node is translated when Blender translates new data
+    shader = mat.node_tree.nodes if mat.node_tree else ()
+    bsdf = next((n for n in shader if n.type == "BSDF_PRINCIPLED"), None)
+    if color is not None:
+        mat.diffuse_color = (*color, 1.0)
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+    if roughness is not None and bsdf:
+        bsdf.inputs["Roughness"].default_value = roughness
+
+
+def thread_material(obj):
+    """The material of the set, None if the user removed it."""
+    unit = obj.seamstitch.unit
+    return unit.data.materials[0] if unit and unit.data.materials else None
+
+
+def seam_length(source, attr):
+    """Length of the edges of a set, in Blender units."""
+    mesh = source.data
+    world = np.array(source.matrix_world)[:3, :3]
+    if mesh.is_editmode:  # the mesh data is empty or old while its edit mesh is open
+        bm = bmesh.from_edit_mesh(mesh)
+        layer = bm.edges.layers.bool.get(attr)
+        if layer is None:
+            return 0.0
+        ends = np.array([[v.co for v in e.verts] for e in bm.edges if e[layer]]).reshape(-1, 2, 3)
+    else:
+        a = mesh.attributes.get(attr)
+        if a is None or a.domain != "EDGE":
+            return 0.0
+        used = np.zeros(len(a.data), bool)
+        a.data.foreach_get("value", used)
+        edges = np.zeros(len(mesh.edges) * 2, np.int32)
+        mesh.edges.foreach_get("vertices", edges)
+        co = np.zeros(len(mesh.vertices) * 3, np.float32)
+        mesh.vertices.foreach_get("co", co)
+        ends = co.reshape(-1, 3)[edges.reshape(-1, 2)[used]]
+    return float(np.linalg.norm((ends[:, 1] - ends[:, 0]) @ world.T, axis=1).sum())
+
+
+def default_spacing(source):
+    """In Blender units. Sizes follow the model, so that a doll and a wall both get stitches seen with the whole model
+    on screen. A long thin strap: stitches follow its width, not its length."""
+    _, mid, big = sorted(source.dimensions)
+    return max(min(big, mid * 12) if mid > big * 1e-3 else big, 1e-3) / 45
+
+
+def unit_extent(obj):
+    xs = [v.co.x for v in obj.seamstitch.unit.data.vertices]
+    return max(xs) - min(xs) if xs else 0.0
 
 
 def units_per_mm():
@@ -93,7 +141,7 @@ def rebuild(obj):
     s = obj.seamstitch
     mod = modifier(obj)
     if mod is None or lost(s.source) or s.unit is None:  # converted to a mesh, or the model is gone
-        return
+        return False
     # a duplicated set gets its own tree, stitch and thread before anything is written
     others = [o for o in bpy.data.objects if o != obj and o.seamstitch.source]
     if any(m.node_group == mod.node_group for o in others for m in o.modifiers if m.type == "NODES"):
@@ -105,20 +153,46 @@ def rebuild(obj):
             unit.data.materials[i] = mat.copy()
         s.unit = unit
     make = shapes.lines if not paid(s.kind) else (full.lines if full else None)
+    k = units_per_mm()
+    spacing = max(s.spacing * k, seam_length(s.source, s.attr) / const.MAX_STITCHES)
+    s.capped = spacing / k if spacing > s.spacing * k * 1.0001 else 0.0
     if make is not None:  # the free edition keeps the mesh of a paid stitch type as it is
-        k = units_per_mm()
-        length = min(s.length, s.spacing * 0.95)
-        verts, faces = shapes.tube(make(s.kind, s.spacing * k, length * k, s.width * k), s.thread * k)
+        length = min(s.length * k, spacing * 0.95)
+        verts, faces = shapes.tube(make(s.kind, spacing, length, s.width * k), s.thread * k,
+                                   s.height, s.sink * k, s.segments)
         me = s.unit.data
         me.clear_geometry()
         me.from_pydata(verts, [], faces)
         for poly in me.polygons:
             poly.use_smooth = True
         me.update()
-    if s.unit.data.materials:
-        paint(s.unit.data.materials[0], tuple(s.color))
-    k = units_per_mm()
-    nodes.build(mod.node_group, s.source, s.attr, s.unit, s.spacing * k, s.offset * k, s.kind in const.CONTINUOUS, s.smoothing)
+        s.made = spacing
+    stretch = 0.0
+    if s.kind in const.CONTINUOUS:  # a kept mesh is stretched from the spacing it was made for
+        # files of 0.1 do not say what it was: their one kept continuous type, Blanket, is exactly that wide
+        stretch = spacing if make is not None else (s.made or unit_extent(obj) or spacing)
+    nodes.build(mod.node_group, s.source, s.attr, s.unit, spacing, s.offset * k, stretch, s.smoothing, s.material)
+    return True
+
+
+def apply_style(obj, style):
+    """Paid. False if the set cannot be changed."""
+    s = obj.seamstitch
+    if full is None or modifier(obj) is None or lost(s.source):
+        return False
+    _, kind, spacing, length, width, thread, height, sink, color, roughness = full.STYLES[style]
+    s.ready = False  # one rebuild at the end
+    s.kind, s.last_kind, s.note = kind, kind, ""
+    s.spacing = default_spacing(s.source) / units_per_mm() * spacing
+    s.length, s.width, s.thread = s.spacing * length, s.spacing * width, s.spacing * thread
+    s.height, s.sink = height, s.thread * sink
+    s.color, s.roughness = color, roughness
+    s.ready = True
+    if not rebuild(obj):
+        return False
+    if thread_material(obj):
+        paint(thread_material(obj), color=color, roughness=roughness)
+    return True
 
 
 def same_edges(source, mask):
@@ -133,10 +207,21 @@ def same_edges(source, mask):
     return False
 
 
+def _edge_length(source, mask):
+    """Median length of the picked edges, in Blender units."""
+    mesh = source.data
+    world = np.array(source.matrix_world)[:3, :3]
+    edges = np.zeros(len(mesh.edges) * 2, np.int32)
+    mesh.edges.foreach_get("vertices", edges)
+    co = np.zeros(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", co)
+    ends = co.reshape(-1, 3)[edges.reshape(-1, 2)[mask]]
+    return float(np.median(np.linalg.norm((ends[:, 1] - ends[:, 0]) @ world.T, axis=1)))
+
+
 def add(context, source, mask, kind="STRAIGHT"):
     """Object mode only. Returns the new stitch object."""
-    # never reused: joining meshes merges attributes of the same name
-    attr = const.ATTR + uuid.uuid4().hex[:8]
+    attr = new_attr()
     write_edges(source, attr, mask)
     name = source.name + " Stitches"
     obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
@@ -147,23 +232,34 @@ def add(context, source, mask, kind="STRAIGHT"):
     unit = bpy.data.objects.new(unit_me.name, unit_me)
     obj.lock_location = obj.lock_rotation = obj.lock_scale = (True, True, True)
 
-    # sizes follow the model, so that a doll and a wall both get stitches seen with the whole model on screen
     tree = bpy.data.node_groups.new(name, "GeometryNodeTree")
     tree["seamstitch"] = True
     obj.modifiers.new("SeamStitch", "NODES").node_group = tree
-    _, mid, big = sorted(source.dimensions)
-    size = max(min(big, mid * 12) if mid > big * 1e-3 else big, 1e-3)  # a long thin strap: stitches follow its width, not its length
     s = obj.seamstitch
     s.unit, s.attr, s.kind, s.last_kind = unit, attr, kind, kind
-    s.spacing = size / 45 / units_per_mm()
+    s.spacing = default_spacing(source) / units_per_mm()
     s.length = s.spacing * 0.75
     s.thread = s.spacing * 0.32
     s.width = s.spacing * 0.6
     s.offset = 0.0  # on the seam
+    # smoothing evens out the small steps of a dense mesh. On edges longer than the stitches it only pulls the
+    # stitches away from them, most at the corners
+    s.smoothing = 0 if _edge_length(source, mask) > default_spacing(source) * 1.5 else 4
     s.source = source
     s.ready = True
     rebuild(obj)
     return obj
+
+
+def sharing(obj):
+    """Other sets that draw on the same edge attribute: copies of the stitches, or of a model with a linked mesh."""
+    s = obj.seamstitch
+    return [o for o in bpy.data.objects if o != obj and o.seamstitch.source and s.source
+            and o.seamstitch.source.data == s.source.data and o.seamstitch.attr == s.attr]
+
+
+def new_attr():
+    return const.ATTR + uuid.uuid4().hex[:8]  # never reused: joining meshes merges attributes of the same name
 
 
 def remove(obj):
@@ -171,8 +267,7 @@ def remove(obj):
     source, attr, unit = s.source, s.attr, s.unit
     mod = modifier(obj)
     tree = mod.node_group if mod else None
-    shared = [o for o in bpy.data.objects if o != obj and o.seamstitch.source == source and o.seamstitch.attr == attr]
-    if source and not shared:
+    if source and not sharing(obj):
         for name in (attr, attr + const.ORDER):
             a = source.data.attributes.get(name)
             if a:
