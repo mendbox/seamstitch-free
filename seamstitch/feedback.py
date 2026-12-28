@@ -5,6 +5,8 @@ import urllib.parse
 
 import bpy
 
+from . import const
+
 SLUG = "seamstitch"
 BASE = "https://mendboxstudio.com/addons/"
 
@@ -29,6 +31,9 @@ def url(tab):
 
 def draw(layout):
     row = layout.row(align=True)
+    if const.ONLY_LINK:
+        row.operator("wm.url_open", text="Mendbox Studio store", icon="URL").url = const.ONLY_LINK
+        return
     row.operator("wm.url_open", text="Report a bug", icon="URL").url = url("issues")
     row.operator("wm.url_open", text="What's new", icon="INFO").url = url("changelog")
 
