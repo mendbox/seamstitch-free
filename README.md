@@ -4,7 +4,9 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
 
 ![Before and after](docs/before_after.jpg)
 
-[Video: how to use SeamStitch](https://youtu.be/CGvorAE5d7M)
+![Select edges, press one button](docs/lite-1-stitch-selected.gif)
+
+[Video: how to use SeamStitch](https://youtu.be/EfIbZtl2XRU)
 
 ## What it does
 - Stitches along selected edges, any number of sets on one model.
@@ -13,6 +15,10 @@ Free GPL add-on for Blender 4.5+: select edges, press one button, get live 3D st
   editable. Your own material works too.
 - The stitches follow a deformed or subdivided model.
 - Make Mesh for export. A saved file renders without the add-on.
+
+![Change the settings live](docs/lite-2-live-settings.gif)
+
+![Straight and Zigzag](docs/lite-3-types.gif)
 
 ![Two stitch types](docs/free_types.jpg)
 
