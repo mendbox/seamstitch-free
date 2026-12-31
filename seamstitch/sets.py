@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A stitch set: an object with the node tree, the hidden mesh of one stitch, the thread material, and a boolean
-edge attribute on the source mesh."""
+edge attribute on the source mesh, or (curves.py) a curve drawn on it."""
 import uuid
 
 import bmesh
@@ -8,12 +8,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import const, nodes, order, shapes
-
-try:
-    from . import full
-except ImportError:
-    full = None
+from . import const, curves, nodes, order, shapes
 
 
 def paid(kind):
@@ -30,8 +25,13 @@ def lost(source):
     return source is None or not source.users_scene
 
 
+def host(obj):
+    """The model of a stitch set, None for an object that is not one."""
+    return obj.seamstitch.source or obj.seamstitch.surface
+
+
 def of_source(source):
-    return [o for o in bpy.context.scene.objects if o.seamstitch.source == source]
+    return [o for o in bpy.context.scene.objects if host(o) == source]
 
 
 def edge_count(source, attr):
@@ -133,28 +133,49 @@ def unit_extent(obj):
     return max(xs) - min(xs) if xs else 0.0
 
 
+# modifiers that move vertices and keep their order: allowed after Solidify
+DEFORM = {"ARMATURE", "CAST", "CURVE", "DISPLACE", "HOOK", "LAPLACIANDEFORM", "LATTICE", "MESH_DEFORM", "SHRINKWRAP",
+          "SIMPLE_DEFORM", "SMOOTH", "CORRECTIVE_SMOOTH", "LAPLACIANSMOOTH", "SURFACE_DEFORM", "WARP", "WAVE",
+          "CLOTH", "SOFT_BODY", "WEIGHTED_NORMAL", "DATA_TRANSFER", "UV_PROJECT", "UV_WARP", "VERTEX_WEIGHT_EDIT",
+          "VERTEX_WEIGHT_MIX", "VERTEX_WEIGHT_PROXIMITY", "NORMAL_EDIT", "COLLISION"}
+
+
 def units_per_mm():
     return 0.001 / bpy.context.scene.unit_settings.scale_length
+
+
+def frozen(s):
+    """A set this edition shows as the file has it: an object of the user, or a stitch made in two variants."""
+    return s.shape == "CUSTOM" or (s.unit is not None and paid(s.kind) and "ss_flat" in s.unit.data.attributes)
 
 
 def rebuild(obj):
     s = obj.seamstitch
     mod = modifier(obj)
-    if mod is None or lost(s.source) or s.unit is None:  # converted to a mesh, or the model is gone
+    source = host(obj)
+    if mod is None or lost(source) or s.unit is None:  # converted to a mesh, or the model is gone
         return False
+    curve = s.surface is not None
     # a duplicated set gets its own tree, stitch and thread before anything is written
-    others = [o for o in bpy.data.objects if o != obj and o.seamstitch.source]
+    others = [o for o in bpy.data.objects if o != obj and host(o)]
     if any(m.node_group == mod.node_group for o in others for m in o.modifiers if m.type == "NODES"):
         mod.node_group = mod.node_group.copy()
-    if any(o.seamstitch.unit == s.unit for o in others):
+    if not frozen(s) and any(o.seamstitch.unit == s.unit for o in others):
         unit = s.unit.copy()
         unit.data = s.unit.data.copy()
         for i, mat in enumerate(unit.data.materials):
             unit.data.materials[i] = mat.copy()
         s.unit = unit
-    make = shapes.lines if not paid(s.kind) else (full.lines if full else None)
+    if frozen(s):
+        # a copy made with its model draws on the copy
+        info = next((n for n in mod.node_group.nodes if n.bl_idname == "GeometryNodeObjectInfo"), None)
+        if info:  # the first one is the model, as in _stale
+            info.inputs[0].default_value = source
+        return False
+    make = None if paid(s.kind) else shapes.lines
     k = units_per_mm()
-    spacing = max(s.spacing * k, seam_length(s.source, s.attr) / const.MAX_STITCHES)
+    total = curves.length(obj) if curve else seam_length(source, s.attr)
+    spacing = max(s.spacing * k, total / const.MAX_STITCHES)
     s.capped = spacing / k if spacing > s.spacing * k * 1.0001 else 0.0
     if make is not None:  # the free edition keeps the mesh of a paid stitch type as it is
         length = min(s.length * k, spacing * 0.95)
@@ -171,27 +192,12 @@ def rebuild(obj):
     if s.kind in const.CONTINUOUS:  # a kept mesh is stretched from the spacing it was made for
         # files of 0.1 do not say what it was: their one kept continuous type, Blanket, is exactly that wide
         stretch = spacing if make is not None else (s.made or unit_extent(obj) or spacing)
-    nodes.build(mod.node_group, s.source, s.attr, s.unit, spacing, s.offset * k, stretch, s.smoothing, s.material)
-    return True
-
-
-def apply_style(obj, style):
-    """Paid. False if the set cannot be changed."""
-    s = obj.seamstitch
-    if full is None or modifier(obj) is None or lost(s.source):
-        return False
-    _, kind, spacing, length, width, thread, height, sink, color, roughness = full.STYLES[style]
-    s.ready = False  # one rebuild at the end
-    s.kind, s.last_kind, s.note = kind, kind, ""
-    s.spacing = default_spacing(s.source) / units_per_mm() * spacing
-    s.length, s.width, s.thread = s.spacing * length, s.spacing * width, s.spacing * thread
-    s.height, s.sink = height, s.thread * sink
-    s.color, s.roughness = color, roughness
-    s.ready = True
-    if not rebuild(obj):
-        return False
-    if thread_material(obj):
-        paint(thread_material(obj), color=color, roughness=roughness)
+    follow = None
+    if curve:
+        s.follows = follow = curves.follows(source) and curves.valid(obj)
+    tree = mod.node_group
+    nodes.build(tree, source, s.attr, s.unit, spacing, s.offset * k, stretch, s.smoothing, s.material,
+                follow)
     return True
 
 
@@ -223,6 +229,20 @@ def add(context, source, mask, kind="STRAIGHT"):
     """Object mode only. Returns the new stitch object."""
     attr = new_attr()
     write_edges(source, attr, mask)
+    obj = new_object(context, source, kind)
+    s = obj.seamstitch
+    s.attr = attr
+    # smoothing evens out the small steps of a dense mesh. On edges longer than the stitches it only pulls the
+    # stitches away from them, most at the corners
+    s.smoothing = 0 if _edge_length(source, mask) > default_spacing(source) * 1.5 else 4
+    s.source = source
+    s.ready = True
+    rebuild(obj)
+    return obj
+
+
+def new_object(context, source, kind):
+    """The object of a new set with its stitch, thread and empty tree. Not built yet."""
     name = source.name + " Stitches"
     obj = bpy.data.objects.new(name, bpy.data.meshes.new(name))
     for coll in source.users_collection or (context.scene.collection,):
@@ -236,18 +256,12 @@ def add(context, source, mask, kind="STRAIGHT"):
     tree["seamstitch"] = True
     obj.modifiers.new("SeamStitch", "NODES").node_group = tree
     s = obj.seamstitch
-    s.unit, s.attr, s.kind, s.last_kind = unit, attr, kind, kind
+    s.unit, s.kind, s.last_kind = unit, kind, kind
     s.spacing = default_spacing(source) / units_per_mm()
     s.length = s.spacing * 0.75
     s.thread = s.spacing * 0.32
     s.width = s.spacing * 0.6
     s.offset = 0.0  # on the seam
-    # smoothing evens out the small steps of a dense mesh. On edges longer than the stitches it only pulls the
-    # stitches away from them, most at the corners
-    s.smoothing = 0 if _edge_length(source, mask) > default_spacing(source) * 1.5 else 4
-    s.source = source
-    s.ready = True
-    rebuild(obj)
     return obj
 
 
@@ -307,6 +321,8 @@ def to_mesh(context, obj):
         mesh.name = obj.name + " Mesh"
     finally:
         mod.show_viewport = shown
+        tree.links.new(real.inputs[0].links[0].from_socket, end.inputs[0])
+        tree.nodes.remove(real)
         rebuild(obj)
     if not mesh.polygons:
         bpy.data.meshes.remove(mesh)
@@ -319,17 +335,47 @@ def to_mesh(context, obj):
 
 
 def _stale(obj):
-    """A copy made by duplicate or append: shares its tree, or still draws on the original model."""
+    """A copy made by duplicate or append (shares its tree, or still draws on the original model)."""
     s = obj.seamstitch
     mod = modifier(obj)
-    if mod is None or lost(s.source):
+    source = host(obj)
+    if mod is None or lost(source):
         return False
     info = next((n for n in mod.node_group.nodes if n.bl_idname == "GeometryNodeObjectInfo"), None)
-    return info is None or info.inputs[0].default_value != s.source or mod.node_group.users > 1
+    if s.surface and not frozen(s):  # a modifier or an edit of the mesh decides whether the curve can follow it
+        if not source.data.is_editmode and s.follows != (curves.follows(source) and curves.valid(obj)):
+            return True
+    return info is None or info.inputs[0].default_value != source or mod.node_group.users > 1
 
 
 @persistent
-def refresh_copies(*_args):
+def refresh_copies(*args):
+    """After an update of the scene, a loaded file, an undo or a redo."""
+    updates = getattr(args[1], "updates", None) if len(args) > 1 else None
+    if updates is None:
+        curves.forget()
+    else:
+        for u in updates:
+            if u.is_updated_geometry and isinstance(u.id, bpy.types.Mesh):
+                curves.forget(u.id.original.name_full)
+    if bpy.app.is_job_running("RENDER"):  # the tree must not change under the render
+        return
     for obj in bpy.data.objects:
-        if obj.seamstitch.source and _stale(obj):
+        if host(obj) and _stale(obj):
             rebuild(obj)
+
+
+@persistent
+def load_curves(*_args):
+    """A released version may have left the node of its Make Mesh in the tree of a curve set: build it again. Other
+    trees stay as saved: right after loading nothing is evaluated yet."""
+    for obj in bpy.data.objects:
+        mod = modifier(obj)
+        if obj.seamstitch.surface and not obj.library and mod and any(
+                n.bl_idname == "GeometryNodeRealizeInstances" for n in mod.node_group.nodes):
+            rebuild(obj)
+
+
+@persistent
+def forget_meshes(*_args):
+    curves.forget()

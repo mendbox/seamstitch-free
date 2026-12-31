@@ -2,7 +2,7 @@
 import bpy
 from bpy.props import EnumProperty, StringProperty
 
-from . import sets, upsell
+from . import curves, sets, upsell
 
 EVERY_EDGE = "Every edge is selected. To stitch them all, press Tab and press the button in Edit Mode"
 
@@ -19,7 +19,7 @@ def linked(source):
 def source_of(obj):
     if obj is None or obj.type != "MESH":
         return None
-    return obj.seamstitch.source or obj
+    return sets.host(obj) or obj
 
 
 class SEAMSTITCH_OT_add(bpy.types.Operator):
@@ -46,7 +46,7 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
         return source_of(context.active_object) is not None
 
     def execute(self, context):
-        if self.input != "SELECTED" and sets.full is None:
+        if self.input != "SELECTED":
             name = {"SHARP": "Stitching sharp edges", "BORDERS": "Stitching open borders"}.get(self.input,
                                                                                              "Stitching UV seams")
             upsell.show(name)
@@ -55,13 +55,8 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
         obj = context.active_object
         source = source_of(obj)
         if source != obj:
-            if self.input == "SELECTED":
-                self.report({"ERROR"}, "Select edges on %s, not on the stitches" % source.name)
-                return {"CANCELLED"}
-            if sets.lost(source):
-                self.report({"ERROR"}, "The model of these stitches is gone")
-                return {"CANCELLED"}
-            context.view_layer.objects.active = source
+            self.report({"ERROR"}, "Select edges on %s, not on the stitches" % source.name)
+            return {"CANCELLED"}
         if linked(source):
             self.report({"ERROR"}, "The mesh is linked from another file. Make it local first")
             return {"CANCELLED"}
@@ -69,22 +64,11 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
         if mode == "EDIT_MESH":
             bpy.ops.object.mode_set(mode="OBJECT")
         try:
-            if self.input == "PATTERNFLAT":
-                error = sets.full.patternflat_suggest(context, source)
-                if error:
-                    self.report({"ERROR"}, error)
-                    return {"CANCELLED"}
-            if self.input == "SELECTED":
-                mask = sets.selected_edges(source.data)
-                if mode == "OBJECT" and _untouched(mask):
-                    self.report({"ERROR"}, EVERY_EDGE)
-                    return {"CANCELLED"}
-                empty = "No edges: select edges in Edit Mode"
-            else:
-                find, empty = {"SHARP": ("sharp_edges", "The mesh has no edges marked sharp (Edge menu, Mark Sharp)"),
-                               "BORDERS": ("border_edges", "The mesh has no open borders")}.get(
-                    self.input, ("seam_edges", "The mesh has no UV seams"))
-                mask = getattr(sets.full, find)(source.data)
+            mask = sets.selected_edges(source.data)
+            if mode == "OBJECT" and _untouched(mask):
+                self.report({"ERROR"}, EVERY_EDGE)
+                return {"CANCELLED"}
+            empty = "No edges: select edges in Edit Mode"
             if not mask.any():
                 self.report({"ERROR"}, empty)
                 return {"CANCELLED"}
@@ -108,12 +92,24 @@ class SEAMSTITCH_OT_add(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def curve_problem(obj):
+    """Why the curve of this set cannot be changed, None if it can."""
+    source = obj.seamstitch.surface
+    if sets.lost(source):
+        return "The model of these stitches is gone"
+    if linked(source) or obj.library or obj.override_library or obj.data.library:
+        return "Linked from another file. Make it local first"
+    if not len(source.data.polygons):
+        return "%s has no faces" % source.name
+    return None
+
+
 class SetOperator:
     name: StringProperty(options={"HIDDEN"})
 
     def target(self, context):
         obj = context.scene.objects.get(self.name)
-        return obj if obj and obj.seamstitch.source else None
+        return obj if obj and sets.host(obj) else None
 
 
 class SEAMSTITCH_OT_update_edges(SetOperator, bpy.types.Operator):
@@ -124,7 +120,7 @@ class SEAMSTITCH_OT_update_edges(SetOperator, bpy.types.Operator):
 
     def execute(self, context):
         obj = self.target(context)
-        if obj is None:
+        if obj is None or obj.seamstitch.surface:
             return {"CANCELLED"}
         s = obj.seamstitch
         if sets.lost(s.source):
@@ -144,6 +140,9 @@ class SEAMSTITCH_OT_update_edges(SetOperator, bpy.types.Operator):
                             "Every edge of %s is selected. To stitch them all, select it, press Tab and press the "
                             "button in Edit Mode" % s.source.name)
                 return {"CANCELLED"}
+            if sets.sharing(obj) and sets.frozen(s):
+                self.report({"ERROR"}, "This copy is fixed in this edition: its edges cannot be changed")
+                return {"CANCELLED"}
             if sets.sharing(obj):  # a copy gets edges of its own, the other set keeps the old ones
                 s.attr = sets.new_attr()
                 back = False  # an edit-mode undo step would not cover the change of the stitches
@@ -153,6 +152,44 @@ class SEAMSTITCH_OT_update_edges(SetOperator, bpy.types.Operator):
             if mode == "EDIT_MESH" and back:
                 bpy.ops.object.mode_set(mode="EDIT")
         return {"FINISHED"}
+
+
+class CurveOperator(SetOperator):
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        obj = self.target(context)
+        if obj is None or not obj.seamstitch.surface:
+            return {"CANCELLED"}
+        error = curve_problem(obj)
+        if error:
+            self.report({"ERROR"}, error)
+            return {"CANCELLED"}
+        if context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        self.change(obj)
+        sets.rebuild(obj)
+        return {"FINISHED"}
+
+
+class SEAMSTITCH_OT_reproject(CurveOperator, bpy.types.Operator):
+    bl_idname = "seamstitch.reproject"
+    bl_label = "Re-project"
+    bl_description = "Put the curve back on the model after its mesh was edited"
+
+    def change(self, obj):
+        curves.reproject(obj)
+
+
+class SEAMSTITCH_OT_reverse(CurveOperator, bpy.types.Operator):
+    bl_idname = "seamstitch.reverse"
+    bl_label = "Reverse"
+    bl_description = "Run the curve the other way: Offset goes to the other side"
+
+    def change(self, obj):
+        if not curves.valid(obj):
+            curves.reproject(obj)
+        curves.reverse(obj)
 
 
 class SEAMSTITCH_OT_remove(SetOperator, bpy.types.Operator):
@@ -191,22 +228,5 @@ class SEAMSTITCH_OT_to_mesh(SetOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
-class SEAMSTITCH_OT_style(SetOperator, bpy.types.Operator):
-    bl_idname = "seamstitch.style"
-    bl_label = "Apply Style"
-    bl_description = "Set type, sizes and color of this set to a ready style"
-    bl_options = {"REGISTER", "UNDO"}
-
-    style: EnumProperty(name="Style", items=[(k, v[0], "") for k, v in sets.full.STYLES.items()] if sets.full
-                        else [("NONE", "None", "")])
-
-    def execute(self, context):
-        obj = self.target(context)
-        if obj is None or not sets.apply_style(obj, self.style):
-            return {"CANCELLED"}
-        return {"FINISHED"}
-
-
-classes = (SEAMSTITCH_OT_add, SEAMSTITCH_OT_update_edges, SEAMSTITCH_OT_remove, SEAMSTITCH_OT_to_mesh)
-if sets.full:
-    classes += (SEAMSTITCH_OT_style,)
+classes = (SEAMSTITCH_OT_add, SEAMSTITCH_OT_update_edges, SEAMSTITCH_OT_remove, SEAMSTITCH_OT_to_mesh,
+           SEAMSTITCH_OT_reproject, SEAMSTITCH_OT_reverse)

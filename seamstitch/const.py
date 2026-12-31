@@ -13,6 +13,7 @@ ORDER = "_o"  # after the edge attribute: the vertex numbers that give each seam
 # (id, label, paid). The order is stored in .blend files: append only.
 TYPES = (("STRAIGHT", "Straight", False), ("ZIGZAG", "Zigzag", False), ("DOUBLE", "Double Row", True),
          ("CROSS", "Cross", True), ("WHIP", "Whipstitch", True), ("BLANKET", "Blanket", True), ("TRIPLE", "Triple Row", True),
-         ("V", "V Stitch", True), ("HERRINGBONE", "Herringbone", True), ("BOXX", "Box X", True))
-CONTINUOUS = {"ZIGZAG", "BLANKET", "HERRINGBONE"}  # stretched to the real spacing so that neighbours touch
+         ("V", "V Stitch", True), ("HERRINGBONE", "Herringbone", True), ("BOXX", "Box X", True),
+         ("OVERLOCK", "Overlock", True), ("FLATLOCK", "Flatlock", True))
+CONTINUOUS = {"ZIGZAG", "BLANKET", "HERRINGBONE", "OVERLOCK", "FLATLOCK"}  # stretched to the real spacing
 MAX_STITCHES = 50000  # per set: a tiny Spacing on a large model is raised so that Blender does not freeze

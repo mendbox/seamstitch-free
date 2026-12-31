@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Geometry Nodes tree of one stitch set. All values are written into the node sockets, so the file works
 without the add-on and no modifier input API is needed (it differs between Blender versions)."""
-from . import const
+from . import const, curves
 
 
 class Tree:
@@ -63,24 +63,68 @@ class Tree:
         return n.outputs[0]
 
 
-def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=None):
-    """stretch: 0, or the spacing the stitch mesh was made for (a continuous type is stretched to the real one)."""
+def _rail(t, info, mesh, follow):
+    """The drawn way as curves. mesh: the model with ss_n and ss_i."""
+    rail = t.node("NodeGroupInput").outputs[0]
+    index = [t.named("ss_a%d" % k, "INT") for k in range(3)]
+
+    def sample(value, at, kind):
+        return t.out("GeometryNodeSampleIndex", {"Geometry": mesh, "Value": value, "Index": at},
+                     data_type=kind, domain="POINT")
+
+    if follow:  # the three corners of the anchor in this pose, mixed by its weights
+        weight = t.node("ShaderNodeSeparateXYZ", {0: t.named("ss_w", "FLOAT_VECTOR")}).outputs
+
+        def mix(value):
+            total = None
+            for k in range(3):
+                part = t.vec("SCALE", sample(value, index[k], "FLOAT_VECTOR"), scale=weight[k])
+                total = part if total is None else t.vec("ADD", total, part)
+            return total
+
+        position = mix(t.out("GeometryNodeInputPosition"))
+        normal = t.vec("NORMALIZE", mix(t.named("ss_n", "FLOAT_VECTOR")))
+        island = sample(t.named("ss_i", "INT"), index[0], "INT")
+    else:  # the way as drawn, moved with the object. The normal is the one of the surface now nearest to it
+        place = next(s for s in info.outputs if s.name == "Transform")
+        position = t.out("FunctionNodeTransformPoint", {"Vector": t.out("GeometryNodeInputPosition"),
+                                                       "Transform": place})
+        near = t.out("GeometryNodeSampleNearest", {"Geometry": mesh, "Sample Position": position},
+                     domain="POINT")
+        normal = sample(t.named("ss_n", "FLOAT_VECTOR"), near, "FLOAT_VECTOR")
+        island = sample(t.named("ss_i", "INT"), near, "INT")
+    rail = t.store(rail, "ss_n", "FLOAT_VECTOR", normal)
+    rail = t.store(rail, "ss_i", "INT", island)
+    rail = t.out("GeometryNodeSetPosition", {"Geometry": rail, "Position": position})
+    return t.out("GeometryNodeMeshToCurve", {"Mesh": rail})
+
+
+def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=None, follow=None):
+    """stretch: 0, or the spacing the stitch mesh was made for (a continuous type is stretched to the real one).
+    follow: None for a set on edges. For a drawn curve (curves.py) True if the way is put on the model again in
+    every pose, False if it only moves with the object."""
     tree.nodes.clear()
     tree.interface.clear()
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    if follow is not None:
+        tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     t = Tree(tree)
 
-    mesh = t.out("GeometryNodeObjectInfo", {"Object": source}, "Geometry", transform_space="RELATIVE")
+    info = t.node("GeometryNodeObjectInfo", {"Object": source}, transform_space="RELATIVE")
+    mesh = next(s for s in info.outputs if s.name == "Geometry")
     normal = t.out("GeometryNodeInputNormal")
     geo = t.store(mesh, "ss_n", "FLOAT_VECTOR", normal)
     # stitches only look for the surface of their own mesh island: a layer above or below must not catch them
     island = t.out("GeometryNodeInputMeshIsland", name="Island Index")
     geo = t.store(geo, "ss_i", "INT", island)
-    curve = t.out("GeometryNodeMeshToCurve", {"Mesh": geo, "Selection": t.named(attr, "BOOLEAN")})
+    if follow is not None:
+        curve = _rail(t, info, geo, follow)
+    else:
+        curve = t.out("GeometryNodeMeshToCurve", {"Mesh": geo, "Selection": t.named(attr, "BOOLEAN")})
     # all curves of one seam run the same way, so "beside the seam" is the same side on all of them
     index = t.out("GeometryNodeInputIndex")
     step = t.node("GeometryNodeOffsetPointInCurve", {"Point Index": index, "Offset": 1}).outputs
-    rank = t.named(attr + const.ORDER, "FLOAT")
+    rank = t.named(curves.RANK if follow is not None else attr + const.ORDER, "FLOAT")
     ahead = t.out("GeometryNodeFieldAtIndex", {"Index": step["Point Index"], "Value": rank},
                   data_type="FLOAT", domain="POINT")
     climb = t.math("MULTIPLY", t.math("SIGN", t.math("SUBTRACT", ahead, rank)), step["Is Valid Offset"])
@@ -104,11 +148,12 @@ def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=N
     along = t.vec("NORMALIZE", t.named("ss_n", "FLOAT_VECTOR"))
     side = t.vec("NORMALIZE", t.vec("CROSS_PRODUCT", along, tangent))
     moved = t.vec("ADD", position, t.vec("SCALE", side, scale=offset))
+    def away(point):
+        return t.out("GeometryNodeProximity", {0: mesh, "Group ID": island, "Sample Position": point,
+                                              "Sample Group ID": t.named("ss_i", "INT")}, "Distance",
+                     target_element="FACES")
+
     if offset:  # on an open border (a hem) one side is off the mesh: take the side that has a surface
-        def away(point):
-            return t.out("GeometryNodeProximity", {0: mesh, "Group ID": island, "Sample Position": point,
-                                                  "Sample Group ID": t.named("ss_i", "INT")}, "Distance",
-                         target_element="FACES")
         other = t.vec("ADD", position, t.vec("SCALE", side, scale=-offset))
         flip = t.math("GREATER_THAN", t.math("SUBTRACT", away(moved), away(other)), abs(offset) * 0.4)
         moved = t.out("GeometryNodeSwitch", {"Switch": flip, "False": moved, "True": other}, input_type="VECTOR")
@@ -123,7 +168,8 @@ def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=N
     curve = t.store(curve, "ss_u", "FLOAT_VECTOR", chosen)
     near = t.out("GeometryNodeProximity", {0: mesh, "Group ID": island, "Sample Position": moved,
                                               "Sample Group ID": t.named("ss_i", "INT")}, "Position", target_element="FACES")
-    curve = t.out("GeometryNodeSetPosition", {"Geometry": curve, "Position": near if offset or smooth else position})
+    snap = offset or smooth or follow is not None  # a way between vertices lies under a subdivided surface
+    curve = t.out("GeometryNodeSetPosition", {"Geometry": curve, "Position": near if snap else position})
 
     # 2n equal steps per spline; every odd point is the middle of a stitch
     length = t.out("GeometryNodeSplineLength", name="Length")
@@ -135,16 +181,19 @@ def build(tree, source, attr, unit, spacing, offset, stretch, smooth, material=N
 
     index = t.out("GeometryNodeSplineParameter", name="Index")
     middle = t.math("GREATER_THAN", t.math("MODULO", index, 2.0), 0.5)
-    rotation = t.out("FunctionNodeAxesToRotation",
-                     {0: t.out("GeometryNodeInputTangent"), 1: t.named("ss_u", "FLOAT_VECTOR")},
-                     primary_axis="X", secondary_axis="Z")
-    scale_x = t.math("DIVIDE", t.named("ss_p", "FLOAT"), stretch) if stretch else 1.0
-    scale = t.out("ShaderNodeCombineXYZ", {"X": scale_x, "Y": 1.0, "Z": 1.0})
     stitch = t.out("GeometryNodeObjectInfo", {"Object": unit}, "Geometry")
     if material and unit.data.materials:  # a material of the user. It is not put on the stitch mesh, so that nothing can repaint it
         stitch = t.out("GeometryNodeReplaceMaterial",
                        {"Geometry": stitch, "Old": unit.data.materials[0], "New": material})
-    placed = t.out("GeometryNodeInstanceOnPoints", {"Points": curve, "Selection": middle, "Instance": stitch,
-                                                    "Rotation": rotation, "Scale": scale})
+
+    def place(points, selection, instance, tangent, made):
+        rotation = t.out("FunctionNodeAxesToRotation", {0: tangent, 1: t.named("ss_u", "FLOAT_VECTOR")},
+                         primary_axis="X", secondary_axis="Z")
+        scale_x = t.math("DIVIDE", t.named("ss_p", "FLOAT"), made) if made else 1.0
+        scale = t.out("ShaderNodeCombineXYZ", {"X": scale_x, "Y": 1.0, "Z": 1.0})
+        return t.out("GeometryNodeInstanceOnPoints", {"Points": points, "Selection": selection, "Instance": instance,
+                                                      "Rotation": rotation, "Scale": scale})
+
+    tangent = t.out("GeometryNodeInputTangent")
     end = t.node("NodeGroupOutput")
-    tree.links.new(placed, end.inputs[0])
+    tree.links.new(place(curve, middle, stitch, tangent, stretch), end.inputs[0])
